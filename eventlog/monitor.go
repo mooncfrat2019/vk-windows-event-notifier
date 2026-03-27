@@ -53,6 +53,7 @@ type eventLogRecord struct {
 // ============================================================================
 
 var TrackedEventIDs = map[uint32]string{
+	3976: "🔐 Запуск приложения с правами администратора (UAC)",
 	4624: "✅ Успешный вход в систему",
 	4625: "❌ Неудачная попытка входа",
 	4672: "👑 Вход с правами администратора",
@@ -84,7 +85,7 @@ var TrackedEventIDs = map[uint32]string{
 var CriticalEventIDs = map[uint32]bool{
 	4625: true, 4672: true, 4778: true,
 	4720: true, 4726: true, 1102: true,
-	6008: true, 41: true, 1000: true, 4104: true,
+	6008: true, 41: true, 1000: true, 4104: true, 3976: true, 4688: true,
 }
 
 var SystemSIDs = map[string]string{
@@ -230,7 +231,7 @@ func (m *EventLogMonitor) ReadEvents() ([]WindowsEvent, error) {
 	}
 
 	// ✅ Жёсткий фильтр: только события за последние 5 минут
-	cutoffTime := time.Now().Add(-5 * time.Minute)
+	cutoffTime := time.Now().Local().Add(-10 * time.Second)
 	minTimeUnix := uint32(cutoffTime.Unix())
 
 	log.Printf("⏰ Фильтр времени: события после %s (unix=%d)",
@@ -469,6 +470,13 @@ func (m *EventLogMonitor) parseBuffer(buf []byte) []WindowsEvent {
 	return events
 }
 
+func truncate(s string, maxLen int) string {
+	if len(s) <= maxLen {
+		return s
+	}
+	return s[:maxLen] + "..."
+}
+
 func (m *EventLogMonitor) parseRecord(buf []byte) *WindowsEvent {
 	if len(buf) < 56 { // ← ИСПРАВЛЕНО: было 48
 		return nil
@@ -484,7 +492,7 @@ func (m *EventLogMonitor) parseRecord(buf []byte) *WindowsEvent {
 		EventType:     rec.EventType,
 		EventCategory: rec.EventCategory,
 		RecordNumber:  rec.RecordNumber,
-		TimeCreated:   time.Unix(int64(rec.TimeGenerated), 0),
+		TimeCreated:   time.Unix(int64(rec.TimeGenerated), 0).Local(),
 		Computer:      "localhost",
 		Strings:       []string{},
 	}
@@ -494,14 +502,33 @@ func (m *EventLogMonitor) parseRecord(buf []byte) *WindowsEvent {
 		eventID, rec.EventID, event.TimeCreated.Format("15:04:05"),
 		rec.RecordNumber, rec.NumStrings)
 
-	strings := m.extractStrings(buf, rec)
-	event.Strings = strings
+	strings0 := m.extractStrings(buf, rec)
+	event.Strings = strings0
 
-	if len(strings) > 0 {
-		event.Source = strings[0]
+	if len(strings0) > 0 {
+		event.Source = strings0[0]
 	}
-	if len(strings) > 1 {
-		event.Message = strings[1]
+
+	// ✅ Для 4688 извлекаем имя процесса
+	if event.EventID == 4688 && len(strings0) >= 5 {
+		// Строки 4688: [Source, Subject, ProcessName, CommandLine, ...]
+		processName := strings0[2]
+		cmdLine := ""
+		if len(strings0) >= 4 {
+			cmdLine = strings0[3]
+		}
+
+		// Формируем понятное сообщение
+		event.Message = fmt.Sprintf("Запущен процесс: %s", processName)
+		if cmdLine != "" && cmdLine != processName {
+			event.Message += fmt.Sprintf("\nКомандная строка: %s", truncate(cmdLine, 200))
+		}
+	} else if len(strings0) > 1 {
+		event.Message = strings0[1]
+	}
+
+	if len(strings0) > 1 {
+		event.Message = strings0[1]
 	}
 
 	if event.Message == "" {
@@ -512,7 +539,7 @@ func (m *EventLogMonitor) parseRecord(buf []byte) *WindowsEvent {
 		}
 	}
 
-	event.UserName, event.UserSID = m.extractUser(buf, rec, strings)
+	event.UserName, event.UserSID = m.extractUser(buf, rec, strings0)
 
 	if len(event.Message) > 1000 {
 		event.Message = event.Message[:1000] + "..."
