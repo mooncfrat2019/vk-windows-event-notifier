@@ -1,2 +1,6 @@
-/.env
+.env
 *.exe
+*.log
+state/
+bin/
+.DS_Store

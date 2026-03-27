@@ -5,6 +5,7 @@ import (
 	"log"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 	"time"
 
@@ -28,19 +29,18 @@ func main() {
 	notifier := vk.NewNotifier(cfg)
 
 	monitorCfg := &eventlog.MonitorConfig{
-		LogName:            cfg.EventLogName,
-		ExcludeEventIDs:    cfg.ExcludeEventIDs,
-		ExcludeUsers:       cfg.ExcludeUsers,
-		ExcludeSources:     cfg.ExcludeSources,
-		MinEventLevel:      cfg.MinEventLevel,
-		SendCriticalOnly:   cfg.SendCriticalOnly,
-		MaxEventsPerCheck:  cfg.MaxEventsPerCheck,
-		GroupSimilarEvents: cfg.GroupSimilarEvents,
-		GroupInterval:      cfg.GroupInterval,
+		LogName:             cfg.EventLogName,
+		ExcludeEventIDs:     cfg.ExcludeEventIDs,
+		IncludeEventIDs:     cfg.IncludeEventIDs,
+		ExcludeUsers:        cfg.ExcludeUsers,
+		ExcludeSources:      cfg.ExcludeSources,
+		IncludeSystemEvents: cfg.IncludeSystemEvents,
+		SendCriticalOnly:    cfg.SendCriticalOnly,
+		MinEventType:        cfg.MinEventType,
+		MaxEventsPerCheck:   cfg.MaxEventsPerCheck,
+		GroupSimilarEvents:  cfg.GroupSimilarEvents,
+		GroupIntervalSec:    cfg.GroupIntervalSec,
 	}
-
-	// Добавляем отслеживаемые EventID (белый список, если нужен)
-	// monitorCfg.EventIDs = map[uint32]bool{4625: true, 4778: true}
 
 	monitor := eventlog.NewEventLogMonitor(monitorCfg)
 
@@ -57,8 +57,7 @@ func main() {
 	ticker := time.NewTicker(time.Duration(cfg.CheckInterval) * time.Second)
 	defer ticker.Stop()
 
-	log.Printf("📡 Ожидание событий (исключено пользователей: %d, событий: %d)...",
-		len(cfg.ExcludeUsers), len(cfg.ExcludeEventIDs))
+	log.Printf("📡 Ожидание событий (исключено пользователей: %d)", len(cfg.ExcludeUsers))
 
 	for {
 		select {
@@ -70,10 +69,7 @@ func main() {
 			}
 
 			for _, event := range events {
-				eventType, ok := eventlog.TrackedEventIDs[event.EventID]
-				if !ok {
-					eventType = fmt.Sprintf("📋 Событие #%d", event.EventID)
-				}
+				eventType := eventlog.GetEventDescription(event)
 
 				isCritical := eventlog.CriticalEventIDs[event.EventID]
 				prefix := ""
@@ -81,22 +77,19 @@ func main() {
 					prefix = "🚨 *КРИТИЧЕСКОЕ* "
 				}
 
-				// === УЛУЧШЕННОЕ ФОРМАТИРОВАНИЕ ===
-				userInfo := ""
-				if event.UserName != "" && event.UserName != "SYSTEM" && !isSystemSID(event.UserSID) {
-					userInfo = fmt.Sprintf("👤 Пользователь: %s\n", event.UserName)
-				} else if event.UserSID != "" {
-					userInfo = fmt.Sprintf("👤 Пользователь: %s (SYSTEM)\n", formatSID(event.UserSID))
+				user := eventlog.FormatUserName(event.UserName, event.UserSID)
+				userLine := ""
+				if user != "" && !strings.Contains(user, "S-1-5-") {
+					userLine = fmt.Sprintf("👤 Пользователь: %s\n", user)
 				}
 
 				message := fmt.Sprintf(
-					"%s%s\n\n📅 Время: %s\n🖥️ Компьютер: %s\n📋 Источник: %s\n%s\n📝 Описание: %s",
-					prefix,
-					eventType,
+					"%s%s\n\n📅 Время: %s\n🖥️ Компьютер: %s\n📋 Источник: %s\n%s📝 Описание: %s",
+					prefix, eventType,
 					event.TimeCreated.Format("02.01.2006 15:04:05"),
 					event.Computer,
 					event.Source,
-					userInfo,
+					userLine,
 					truncate(event.Message, 800),
 				)
 
@@ -109,28 +102,10 @@ func main() {
 
 		case <-sigChan:
 			log.Println("🛑 Завершение работы...")
+			monitor.Close()
 			notifier.Send("🛑 Мониторинг остановлен")
 			return
 		}
-	}
-}
-
-// isSystemSID проверяет, является ли SID системным
-func isSystemSID(sid string) bool {
-	return sid == "S-1-5-18" || sid == "S-1-5-19" || sid == "S-1-5-20"
-}
-
-// formatSID возвращает понятное имя для системных SID
-func formatSID(sid string) string {
-	switch sid {
-	case "S-1-5-18":
-		return "SYSTEM"
-	case "S-1-5-19":
-		return "LOCAL SERVICE"
-	case "S-1-5-20":
-		return "NETWORK SERVICE"
-	default:
-		return sid
 	}
 }
 

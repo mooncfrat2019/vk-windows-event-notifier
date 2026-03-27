@@ -17,15 +17,19 @@ type Config struct {
 	// Event Log
 	EventLogName string
 
-	// Фильтрация
-	ExcludeEventIDs    map[uint32]bool
-	ExcludeUsers       map[string]bool
-	ExcludeSources     map[string]bool
-	SendCriticalOnly   bool
-	MinEventLevel      uint16
+	// Фильтрация событий
+	ExcludeEventIDs     map[uint32]bool
+	IncludeEventIDs     map[uint32]bool
+	ExcludeUsers        map[string]bool
+	ExcludeSources      map[string]bool
+	IncludeSystemEvents bool
+	SendCriticalOnly    bool
+	MinEventType        uint16
+
+	// Защита от спама
 	MaxEventsPerCheck  int
 	GroupSimilarEvents bool
-	GroupInterval      int // в секундах
+	GroupIntervalSec   int
 }
 
 func LoadConfig() *Config {
@@ -33,27 +37,30 @@ func LoadConfig() *Config {
 
 	groupID, _ := strconv.ParseInt(getEnv("VK_GROUP_ID", "0"), 10, 64)
 	peerID, _ := strconv.ParseInt(getEnv("VK_PEER_ID", "0"), 10, 64)
-	interval, _ := strconv.Atoi(getEnv("CHECK_INTERVAL", "30"))
-	minLevel, _ := strconv.Atoi(getEnv("MIN_EVENT_LEVEL", "1"))
+	interval, _ := strconv.Atoi(getEnv("CHECK_INTERVAL", "60"))
+	minType, _ := strconv.Atoi(getEnv("MIN_EVENT_TYPE", "0"))
 	maxEvents, _ := strconv.Atoi(getEnv("MAX_EVENTS_PER_CHECK", "10"))
-	groupInterval, _ := strconv.Atoi(getEnv("GROUP_INTERVAL", "300"))
+	groupInterval, _ := strconv.Atoi(getEnv("GROUP_INTERVAL_SEC", "300"))
 	sendCritical, _ := strconv.ParseBool(getEnv("SEND_CRITICAL_ONLY", "false"))
 	groupEvents, _ := strconv.ParseBool(getEnv("GROUP_SIMILAR_EVENTS", "true"))
+	includeSystem, _ := strconv.ParseBool(getEnv("INCLUDE_SYSTEM_EVENTS", "false"))
 
 	return &Config{
-		VKToken:            getEnv("VK_GROUP_TOKEN", ""),
-		VKGroupID:          groupID,
-		VKPeerID:           peerID,
-		CheckInterval:      interval,
-		EventLogName:       getEnv("EVENT_LOG_NAME", "Security"),
-		ExcludeEventIDs:    parseUintSet(getEnv("EXCLUDE_EVENT_IDS", "")),
-		ExcludeUsers:       parseStringSet(getEnv("EXCLUDE_USERS", "")),
-		ExcludeSources:     parseStringSet(getEnv("EXCLUDE_SOURCES", "")),
-		SendCriticalOnly:   sendCritical,
-		MinEventLevel:      uint16(minLevel),
-		MaxEventsPerCheck:  maxEvents,
-		GroupSimilarEvents: groupEvents,
-		GroupInterval:      groupInterval,
+		VKToken:             getEnv("VK_GROUP_TOKEN", ""),
+		VKGroupID:           groupID,
+		VKPeerID:            peerID,
+		CheckInterval:       interval,
+		EventLogName:        getEnv("EVENT_LOG_NAME", "Security"),
+		ExcludeEventIDs:     parseUintSet(getEnv("EXCLUDE_EVENT_IDS", "")),
+		IncludeEventIDs:     parseUintSet(getEnv("INCLUDE_EVENT_IDS", "")),
+		ExcludeUsers:        parseStringSet(getEnv("EXCLUDE_USERS", "S-1-5-18")),
+		ExcludeSources:      parseStringSet(getEnv("EXCLUDE_SOURCES", "")),
+		IncludeSystemEvents: includeSystem,
+		SendCriticalOnly:    sendCritical,
+		MinEventType:        uint16(minType),
+		MaxEventsPerCheck:   maxEvents,
+		GroupSimilarEvents:  groupEvents,
+		GroupIntervalSec:    groupInterval,
 	}
 }
 
@@ -64,7 +71,6 @@ func getEnv(key, defaultVal string) string {
 	return defaultVal
 }
 
-// parseUintSet парсит строку "4672,4688,4689" в map[uint32]bool
 func parseUintSet(s string) map[uint32]bool {
 	result := make(map[uint32]bool)
 	if s == "" {
@@ -79,7 +85,6 @@ func parseUintSet(s string) map[uint32]bool {
 	return result
 }
 
-// parseStringSet парсит строку "SYSTEM,S-1-5-18" в map[string]bool
 func parseStringSet(s string) map[string]bool {
 	result := make(map[string]bool)
 	if s == "" {
